@@ -2,7 +2,7 @@
 
 import logging
 import re
-from typing import Optional
+from typing import Optional, Set
 from urllib.parse import urljoin
 from playwright.async_api import Page
 
@@ -27,12 +27,17 @@ class PersonScraper(BaseScraper):
         """
         super().__init__(page, callback)
 
-    async def scrape(self, linkedin_url: str) -> Person:
+    async def scrape(
+        self, linkedin_url: str, sections: Optional[Set[str]] = None
+    ) -> Person:
         """
         Scrape a LinkedIn person profile.
 
         Args:
             linkedin_url: LinkedIn profile URL
+            sections: Optional subset of {"experience", "education", "interests",
+                "accomplishments", "skills", "contacts"} to scrape. Each skipped
+                section saves one or more page navigations. Default: all.
 
         Returns:
             Person object with all scraped data
@@ -42,6 +47,9 @@ class PersonScraper(BaseScraper):
             ScrapingError: If scraping fails
         """
         await self.callback.on_start("person", linkedin_url)
+
+        def want(section: str) -> bool:
+            return sections is None or section in sections
 
         try:
             # Navigate to profile first (this loads the page with our session)
@@ -73,24 +81,28 @@ class PersonScraper(BaseScraper):
             await self.wait_and_focus(1.0)
 
             # Get experiences
-            experiences = await self._get_experiences(linkedin_url)
+            experiences = await self._get_experiences(linkedin_url) if want("experience") else []
             await self.callback.on_progress(f"Got {len(experiences)} experiences", 60)
 
-            educations = await self._get_educations(linkedin_url)
+            educations = await self._get_educations(linkedin_url) if want("education") else []
             await self.callback.on_progress(f"Got {len(educations)} educations", 50)
 
-            interests = await self._get_interests(linkedin_url)
+            interests = await self._get_interests(linkedin_url) if want("interests") else []
             await self.callback.on_progress(f"Got {len(interests)} interests", 65)
 
-            accomplishments = await self._get_accomplishments(linkedin_url)
+            accomplishments = (
+                await self._get_accomplishments(linkedin_url)
+                if want("accomplishments")
+                else []
+            )
             await self.callback.on_progress(
                 f"Got {len(accomplishments)} accomplishments", 85
             )
 
-            skills = await self._get_skills(linkedin_url)
+            skills = await self._get_skills(linkedin_url) if want("skills") else []
             await self.callback.on_progress(f"Got {len(skills)} skills", 90)
 
-            contacts = await self._get_contacts(linkedin_url)
+            contacts = await self._get_contacts(linkedin_url) if want("contacts") else []
             await self.callback.on_progress(f"Got {len(contacts)} contacts", 95)
 
             person = Person(

@@ -6,7 +6,7 @@ Searches for people on LinkedIn and extracts profile cards from results.
 import asyncio
 import logging
 import re
-from typing import List, Optional, Set
+from typing import Dict, List, Optional, Set
 from urllib.parse import urlencode
 
 from playwright.async_api import Page
@@ -44,6 +44,8 @@ class PeopleSearchScraper(BaseScraper):
         limit: int = 50,
         max_pages: int = 10,
         page_delay: float = 2.0,
+        extra_params: Optional[Dict[str, str]] = None,
+        include_hidden: bool = False,
     ) -> List[PersonSearchResult]:
         """
         Search for people on LinkedIn.
@@ -54,6 +56,12 @@ class PeopleSearchScraper(BaseScraper):
             limit: Maximum number of unique profiles to return for this query
             max_pages: Maximum pages to paginate through
             page_delay: Seconds to wait between page loads
+            extra_params: Extra URL query params merged into the search URL
+                (e.g. {"geoUrn": '["105214831"]'} for a native geo filter)
+            include_hidden: Also return out-of-network "LinkedIn Member" cards
+                (name hidden on free accounts). Their linkedin_url is
+                /in/<member URN>, which LinkedIn redirects to the real profile
+                when visited directly.
 
         Returns:
             List of PersonSearchResult objects
@@ -61,7 +69,7 @@ class PeopleSearchScraper(BaseScraper):
         query_label = self._query_label(keywords, location)
         logger.info("Starting people search: %s", query_label)
 
-        search_url = self._build_search_url(keywords, location)
+        search_url = self._build_search_url(keywords, location, extra_params)
         await self.callback.on_start("PeopleSearch", search_url)
 
         results: List[PersonSearchResult] = []
@@ -81,13 +89,18 @@ class PeopleSearchScraper(BaseScraper):
             await self.close_modals()
 
             try:
-                await self.page.wait_for_selector('main a[href*="/in/"]', timeout=15000)
+                result_selector = (
+                    'main [componentkey^="SearchResults"], main a[href*="/in/"]'
+                    if include_hidden
+                    else 'main a[href*="/in/"]'
+                )
+                await self.page.wait_for_selector(result_selector, timeout=15000)
             except Exception:
                 logger.warning("No people results found on page %s for %s", page_num, query_label)
                 break
 
             await self.scroll_page_to_bottom(pause_time=0.8, max_scrolls=4)
-            page_results = await self._extract_people_from_page()
+            page_results = await self._extract_people_from_page(include_hidden)
 
             added = 0
             for result in page_results:
@@ -126,6 +139,7 @@ class PeopleSearchScraper(BaseScraper):
         self,
         keywords: Optional[str] = None,
         location: Optional[str] = None,
+        extra_params: Optional[Dict[str, str]] = None,
     ) -> str:
         """Build LinkedIn people search URL."""
         base_url = "https://www.linkedin.com/search/results/people/"
@@ -133,6 +147,8 @@ class PeopleSearchScraper(BaseScraper):
         params = {"origin": "GLOBAL_SEARCH_HEADER"}
         if search_terms:
             params["keywords"] = " ".join(search_terms)
+        if extra_params:
+            params.update(extra_params)
         return f"{base_url}?{urlencode(params)}"
 
     def _with_page(self, search_url: str, page_num: int) -> str:
@@ -141,11 +157,11 @@ class PeopleSearchScraper(BaseScraper):
         separator = "&" if "?" in search_url else "?"
         return f"{search_url}{separator}page={page_num}"
 
-    async def _extract_people_from_page(self) -> List[PersonSearchResult]:
+    async def _extract_people_from_page(self, include_hidden: bool = False) -> List[PersonSearchResult]:
         """Extract people cards from the current search results page."""
         raw_results = await self.page.evaluate(
             """
-            () => {
+            (includeHidden) => {
                 const cleanUrl = (href) => {
                     if (!href) return null;
                     const url = href.split('?')[0].replace(/\\/$/, '');
@@ -164,7 +180,36 @@ class PeopleSearchScraper(BaseScraper):
                         const url = cleanUrl(link.href);
                         return url && !url.includes('/overlay/') && !url.includes('/detail/');
                     });
-                    if (!profileLink) continue;
+                    if (!profileLink) {
+                        if (!includeHidden) continue;
+                        // Out-of-network "LinkedIn Member" card: no profile link,
+                        // but the card's component key carries the member URN.
+                        const urnMatch = Array.from(item.querySelectorAll('[componentkey^="SearchResults"]'))
+                            .map((el) => el.getAttribute('componentkey').match(/^SearchResults(?:snippet_)?(ACo[A-Za-z0-9_-]+)$/))
+                            .find(Boolean);
+                        if (!urnMatch) continue;
+                        const hiddenUrl = 'https://www.linkedin.com/in/' + urnMatch[1];
+                        if (seen.has(hiddenUrl)) continue;
+                        const texts = Array.from(item.querySelectorAll('p'))
+                            .map((p) => (p.textContent || '').trim())
+                            .filter((t) => t && !/^LinkedIn Member$/i.test(t) && !/^Current:/i.test(t)
+                                && !/mutual connection|followers?$/i.test(t));
+                        const hiddenHeadline = texts[0] || null;
+                        const hiddenLocation = texts.slice(1).find((t) => /,/.test(t) || /area$/i.test(t)) || null;
+                        seen.add(hiddenUrl);
+                        cards.push({
+                            name: 'LinkedIn Member',
+                            linkedin_url: hiddenUrl,
+                            headline: hiddenHeadline,
+                            location: hiddenLocation,
+                            connection_degree: null,
+                            mutual_connections: null,
+                            followers: null,
+                            is_premium: false,
+                            is_verified: false,
+                        });
+                        continue;
+                    }
 
                     const linkedinUrl = cleanUrl(profileLink.href);
                     if (!linkedinUrl || seen.has(linkedinUrl)) continue;
@@ -234,7 +279,8 @@ class PeopleSearchScraper(BaseScraper):
 
                 return cards;
             }
-            """
+            """,
+            include_hidden,
         )
 
         results: List[PersonSearchResult] = []
