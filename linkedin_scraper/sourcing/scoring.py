@@ -109,6 +109,9 @@ def score_candidate_for_jd(
             indicators.append(label.replace("_", " "))
 
     if location_terms is not None:
+        if not isinstance(location_terms, dict):
+            # JDSignals.locations is a plain list of names; give each a flat bonus.
+            location_terms = {str(loc): 25 for loc in location_terms}
         for loc, bonus in location_terms.items():
             if loc.lower() in haystack:
                 score += bonus

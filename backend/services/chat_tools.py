@@ -42,6 +42,10 @@ TOOLS: List[Dict[str, Any]] = [
                 "locations": {"type": "array", "items": {"type": "string"}},
                 "min_years": {"type": "integer"},
                 "max_years": {"type": "integer"},
+                "shortlist_size": {
+                    "type": "integer",
+                    "description": "Max shortlisted candidates to return (default 15). Set higher, e.g. 50-200, when the user wants a large list.",
+                },
                 "process": {
                     "type": "string",
                     "enum": ["sequential", "hierarchical"],

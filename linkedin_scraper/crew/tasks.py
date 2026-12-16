@@ -36,7 +36,7 @@ def build_linkedin_search_task(agent: Any, signals: JDSignals) -> Any:
         description=(
             "Search LinkedIn for candidates matching this JD.\n\n"
             f"{_jd_brief(signals)}\n\n"
-            "Call linkedin_people_search with 2-4 focused keyword queries covering "
+            "Call linkedin_people_search ONE query at a time (never in parallel), 4-6 focused keyword queries covering "
             "the main titles and must-have skills. Prefer the primary location(s). "
             "Return a single consolidated JSON list of unique candidates (by "
             "linkedin_url) with source='linkedin'. If the session is missing, say so "
@@ -56,7 +56,7 @@ def build_google_search_task(agent: Any, signals: JDSignals) -> Any:
         description=(
             "Discover candidates via Google X-ray search for this JD.\n\n"
             f"{_jd_brief(signals)}\n\n"
-            "Call google_xray_search (optionally with a focus hint for a title cluster). "
+            "Call google_xray_search several times (3-5 calls), each with max_queries=12 and a different focus hint (one per title/skill cluster) to maximize unique candidates. "
             "Return a JSON list of unique candidates with source='google'. "
             "Do not invent profiles."
         ),

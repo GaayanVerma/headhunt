@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
 from pathlib import Path
 from typing import Dict, List, Optional, Type
 
@@ -20,6 +22,12 @@ except ImportError as _crewai_import_error:  # pragma: no cover - optional extra
         "CrewAI is required for linkedin_people_search. "
         'Install with: pip install -e ".[crew]"'
     ) from _crewai_import_error
+
+# LinkedIn rejects several simultaneous browser sessions on one account, and
+# CrewAI agents often issue parallel tool calls. Serialize them (with a small
+# pause between searches) so each query gets a clean session.
+_LINKEDIN_LOCK = threading.Lock()
+_LINKEDIN_PAUSE_SECONDS = 4.0
 
 
 class LinkedInPeopleSearchInput(BaseModel):
@@ -78,9 +86,11 @@ class LinkedInPeopleSearchTool(BaseTool):
                 }
             )
 
-        results = run_sync(
-            self._search(keywords=keywords, location=location or None, limit=limit)
-        )
+        with _LINKEDIN_LOCK:
+            results = run_sync(
+                self._search(keywords=keywords, location=location or None, limit=limit)
+            )
+            time.sleep(_LINKEDIN_PAUSE_SECONDS)
         self.last_results = results
         return json.dumps(
             [
